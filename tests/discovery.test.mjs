@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TOOLS } from "../dist/tools.js";
+import { clearCacheForTests } from "../dist/cache.js";
 import { resetBreakerForTests, setPaceForTests, setRetryDelayForTests } from "../dist/http.js";
 
 setPaceForTests(0);
@@ -26,6 +27,7 @@ function stub(handler) {
 
 test.afterEach(async () => {
   globalThis.fetch = originalFetch;
+  clearCacheForTests();
   await resetBreakerForTests();
 });
 
@@ -354,24 +356,87 @@ test("list_locations returns a province's cities with a search term", async () =
 
 // ------------------------------------------------------------------- offers
 
-test("special_offers returns the featured banners, clearly not shop data", async () => {
-  // Live shape: grouped banners under results[].data[], each with a link.
+test("special_offers returns product collections with cards and banner tiles", async () => {
+  // Live shape (2026-12-18): product collections carry base_products cards,
+  // banner groups carry only links, and the nearby-shops widget has neither.
   stub(() => ({
-    name: "پیشنهادهای ویژه",
-    count: 1,
+    name: "پیشنهاد ویژه | ترب",
     results: [
+      { type: 9, data: [{ title: "فروشگاه‌های نزدیک شما", api_url: "https://api.torob.com/v4/vlp/home-widget/" }] },
       {
-        type: 1,
-        data: [{ title: "خرید قسطی", description: "با ترب‌پی", desktop_image_url: "https://image.torob.com/b.jpg", more_info_url: "https://torobpay.com/?x=1" }],
+        type: 0,
+        data: [
+          {
+            title: "پرفروش‌ترین گوشی‌ها",
+            description: "ترندهای اخیر",
+            more_info_url: "https://api.torob.com/v4/special-offers/details/?prk=25144",
+            image_url: "https://image.torob.com/group.jpg",
+          },
+        ],
+        base_products: [
+          {
+            random_key: ID,
+            name1: "گوشی آزمایشی",
+            price: 50000000,
+            price_text: "۵۰٫۰۰۰٫۰۰۰ تومان",
+            web_client_absolute_url: `/p/${ID}/`,
+            more_info_url: `https://api.torob.com/v4/base-product/details/?search_id=s1&prk=${ID}`,
+          },
+          {
+            random_key: "second-card",
+            name1: "گوشی دوم",
+            price: 60000000,
+            price_text: "۶۰٫۰۰۰٫۰۰۰ تومان",
+            web_client_absolute_url: "/p/second-card/",
+          },
+        ],
+      },
+      {
+        type: 4,
+        data: [
+          {
+            title: "گوشی سامسونگ",
+            desktop_image_url: "https://image.torob.com/b.jpg",
+            more_info_url: "https://torob.com/special-offers/127044/samsung",
+          },
+        ],
       },
     ],
   }));
   const out = await run("special_offers", {});
-  assert.equal(out.count, 1);
-  assert.equal(out.offers[0].title, "خرید قسطی");
-  assert.equal(out.offers[0].group, "پیشنهادهای ویژه");
-  assert.equal(out.offers[0].url, "https://torobpay.com/?x=1");
+  // The widget with only an internal API URL is not a deal and is skipped.
+  assert.equal(out.count, 2);
+  assert.equal(out.total_groups, 2);
+  const collection = out.groups[0];
+  assert.equal(collection.title, "پرفروش‌ترین گوشی‌ها");
+  assert.equal(collection.url, null, "an api.torob.com endpoint is not handed out as a page URL");
+  assert.equal(collection.products.length, 2);
+  assert.equal(collection.products[0].prk, ID);
+  assert.match(collection.products[0].details_url, /details\//);
+  const banner = out.groups[1];
+  assert.equal(banner.title, "گوشی سامسونگ");
+  assert.equal(banner.url, "https://torob.com/special-offers/127044/samsung");
   assert.match(out.note, /product_details/);
+});
+
+test("special_offers caps the sample cards and says how many exist", async () => {
+  const products = Array.from({ length: 16 }, (_, i) => ({
+    random_key: `card-${i}`,
+    name1: `کالای ${i}`,
+    price: 1000 + i,
+  }));
+  stub(() => ({
+    results: [
+      {
+        type: 0,
+        data: [{ title: "گروه محصولات", description: "توضیح" }],
+        base_products: products,
+      },
+    ],
+  }));
+  const out = await run("special_offers", { products_per_group: 3 });
+  assert.equal(out.groups[0].products.length, 3);
+  assert.equal(out.groups[0].products_total, 16);
 });
 
 test("a wrong field name is a failure, not an empty answer", async () => {
@@ -573,11 +638,22 @@ test("a full page of children says more may exist without promising it", async (
   }));
   stub(() => ({ count: categories.length, categories }));
 
-  const out = await run("browse_categories", { id: "1", limit: 30 });
+  const out = await run("browse_categories", { id: "9920", limit: 30 });
   assert.equal(out.categories.length, 30);
   assert.equal(out.has_more, true);
   assert.match(String(out.note), /largest page/);
   assert.doesNotMatch(String(out.note), /raise limit/, "it must not send anyone to a limit already at its maximum");
+});
+
+test("a cached category level keeps has_more correct for a different limit", async () => {
+  const categories = Array.from({ length: 22 }, (_, i) => ({ id: String(9700 + i), title: `دسته ${i}`, count: 1 }));
+  stub(() => ({ count: categories.length, categories }));
+  const small = await run("browse_categories", { id: "9931", limit: 5 });
+  assert.equal(small.categories.length, 5);
+  assert.equal(small.has_more, true);
+  const full = await run("browse_categories", { id: "9931", limit: 30 });
+  assert.equal(full.categories.length, 22);
+  assert.notEqual(full.has_more, true, "22 children under a limit of 30 is not a full page");
 });
 
 test("a city list that was cut says how much was left out", async () => {

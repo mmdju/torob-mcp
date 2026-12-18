@@ -65,8 +65,8 @@ if (health?.ok) ok("health", `version ${health.version}`);
 else bad("health");
 
 // 2. the service must not lag the newest release documented here.
-// Read the changelog beside this script - the repo is not public, so a raw
-// GitHub URL would 404 for anyone running the check.
+// Read the changelog beside this script so the check works from any clone or
+// CI runner without reaching for a remote branch that may be ahead or behind.
 const newest = await readFile(new URL("../CHANGELOG.md", import.meta.url), "utf8")
   .then((t) => t.match(/^## (\d+\.\d+\.\d+)/m)?.[1])
   .catch(() => null);
@@ -220,6 +220,12 @@ try {
     details.offers?.[0] && "postage_fee_toman" in details.offers[0]
       ? ok("offer carries its postage")
       : bad("offer postage", "postage_fee_toman missing");
+    details.offers?.[0] && "shop_notes" in details.offers[0] && "shipping_methods" in details.offers[0]
+      ? ok("offer seller summary and shipping", `methods=${(details.offers[0].shipping_methods ?? []).length}`)
+      : bad("offer details", "shop_notes or shipping_methods missing");
+    if (details.buy_box) {
+      ok("buy box", `${details.buy_box.shop_name ?? "unnamed"}${details.buy_box.badge ? ` (${details.buy_box.badge})` : ""}`);
+    }
     // The in-person sellers, the spec tables and the price window ride along
     // in the same upstream response; what matters is that they are still there.
     details.in_person_count !== undefined
@@ -296,7 +302,7 @@ try {
       await pause();
     }
     chart
-      ? ok("price_history", `${chartPoints} chart point(s) over ${chart.window?.points} month(s), ${chart.changes_count ?? "no"} change(s)`)
+      ? ok("price_history", `${chartPoints} chart point(s) over ${chart.window?.points} window point(s), ${chart.changes_count ?? "no"} change(s)`)
       : bad("price_history", "Torob charts no points for the first two search cards - the chart shape may have changed");
     chart?.reading ? ok("price reading", "a plain-language sentence travels with the chart") : bad("price reading", "reading missing");
     await pause();
@@ -376,8 +382,14 @@ try {
   locs.popular_cities?.length ? ok("popular cities", `${locs.popular_cities.length} cities`) : bad("popular cities", "popular_cities missing");
   await pause();
 
-  const offers = await call("special_offers", { limit: 5 }, id++);
-  offers.offers !== undefined ? ok("special_offers", `${offers.count} featured`) : bad("special_offers");
+  const offers = await call("special_offers", { limit: 5, products_per_group: 2 }, id++);
+  const productGroup = offers.groups?.find((g) => Array.isArray(g.products) && g.products.length);
+  offers.groups !== undefined
+    ? ok("special_offers", `${offers.count} of ${offers.total_groups} group(s)${productGroup ? `, sample products carry ${productGroup.products[0].details_url ? "details_url" : "no details_url"}` : ""}`)
+    : bad("special_offers");
+  productGroup && productGroup.products[0]?.prk && productGroup.products[0]?.details_url
+    ? ok("special_offers products", `${productGroup.products.length} card(s) with prk and details_url`)
+    : bad("special_offers products", "no product collection with cards in the first groups");
 } catch (err) {
   // A challenge is Torob's answer, not a broken deployment. It is reported as
   // the finding it is, and it does not fail the run: the wall is upstream's

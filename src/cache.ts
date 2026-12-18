@@ -19,6 +19,9 @@ const DEFAULT_MAX_BYTES = 12 * 1024 * 1024;
 let maxEntries = DEFAULT_MAX_ENTRIES;
 let maxBytes = DEFAULT_MAX_BYTES;
 let totalBytes = 0;
+// Bumped by clearCacheForTests so an in-flight request that started before the
+// clear cannot repopulate the cache or delete a newer request's inflight slot.
+let generation = 0;
 
 // Tests set a tiny budget so eviction is observable without building real
 // megabytes. `null` restores the defaults.
@@ -29,6 +32,14 @@ export function setCacheLimitsForTests(opts: { maxEntries?: number; maxBytes?: n
 
 export function cacheStatsForTests(): { entries: number; bytes: number } {
   return { entries: store.size, bytes: totalBytes };
+}
+
+/** Empty the response cache (used by tests; the process keeps no other state here). */
+export function clearCacheForTests(): void {
+  store.clear();
+  inflight.clear();
+  totalBytes = 0;
+  generation += 1;
 }
 
 // UTF-8 byte length of the value as it would be stored. TextEncoder exists on
@@ -84,10 +95,14 @@ export async function cached<T>(
   if (hit && hit.expires > now) return hit.value as T;
   const ongoing = inflight.get(key);
   if (ongoing) return ongoing as Promise<T>;
-  const p = fn().finally(() => inflight.delete(key));
+  const startedAtGeneration = generation;
+  let p: Promise<T>;
+  p = fn().finally(() => {
+    if (inflight.get(key) === p) inflight.delete(key);
+  });
   inflight.set(key, p);
   const value = await p;
-  if (!opts?.accept || opts.accept(value)) put(key, value, ttlMs);
+  if (startedAtGeneration === generation && (!opts?.accept || opts.accept(value))) put(key, value, ttlMs);
   return value;
 }
 

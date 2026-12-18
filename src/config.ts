@@ -82,8 +82,9 @@ export const MIN_GAP_MS = 1500;
 // challenges the next, and a block takes about half an hour to clear. A cache
 // that expires in eight minutes holds nothing through a block - every question
 // the user repeats becomes a fresh upstream request, and the second one is
-// walled. These numbers buy the repeats inside one window while keeping a price
-// at most half an hour old, which is the bound the attribution note states.
+// walled. Search and product prices stay at most half an hour old, while
+// reference data (charts, guides, shop profiles, locations) is cached longer,
+// which is what the attribution note states.
 export const TTL = {
   suggest: 6 * HOUR, // autocomplete vocabulary barely moves
   search: 30 * MIN, // long enough to outlive a block, short enough to stay honest
@@ -111,8 +112,9 @@ export const TTL = {
 
 export const ATTRIBUTION =
   "Data comes from Torob's public web API. Prices, stock and seller offers change " +
-  "constantly, and an answer may be served from what this server fetched up to half " +
-  "an hour ago - always confirm on torob.com before buying. This server is not " +
+  "constantly, and an answer may be served from cached data - search and product prices " +
+  "at most half an hour old, while charts, guides, shop profiles and location lists can be " +
+  "older - always confirm on torob.com before buying. This server is not " +
   "affiliated with or endorsed by Torob.";
 
 // The wall is not a rate limit and cannot be retried through: it is an

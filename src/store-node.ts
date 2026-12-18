@@ -89,7 +89,7 @@ export function installFileStore(opts?: { dir?: string }): string | null {
         // Write to a sibling first: a crash halfway through must not leave a
         // half-written file where the next run expects its memory.
         const tmp = `${file}.${process.pid}.tmp`;
-        writeFileSync(tmp, text, "utf8");
+        writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600 });
         renameSync(tmp, file);
       } catch {
         /* best effort - an unwritable file costs one extra lookup, nothing more */

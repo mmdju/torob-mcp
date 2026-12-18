@@ -74,7 +74,7 @@ def main():
     except Exception:
         pass
 
-    init = rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+    init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                               "clientInfo": {"name": "py-client", "version": "1.0.0"}})
     print("server:", init["result"]["serverInfo"]["name"], init["result"]["serverInfo"]["version"])
     rpc("notifications/initialized", {}, rid=2)
@@ -103,9 +103,18 @@ def main():
     details = call("product_details", detail_args, rid=5)
     offers = details.get("offers") or []
     print(f"\ndetails prk={prk} | offers: {len(offers)} | spread: {details.get('price_spread_toman')}")
+    buy_box = details.get("buy_box")
+    if buy_box:
+        print(f"  buy box: {buy_box.get('shop_name')} at {buy_box.get('price_toman')} Toman"
+              f" ({buy_box.get('badge') or 'no badge'})")
     for offer in offers:
+        flags = [name for name in ("guarantee", "accepts_torobpay", "supports_installment")
+                 if offer.get(name) not in (None, False, "disabled")]
+        extra = f" | {', '.join(flags)}" if flags else ""
         print(f"  {offer.get('shop_name')}: {offer.get('price_toman')} Toman"
-              f" | score {offer.get('shop_score')} ({offer.get('shop_votes')} votes)")
+              f" | score {offer.get('shop_score')} ({offer.get('shop_votes')} votes){extra}")
+        if offer.get("shipping_methods"):
+            print(f"    shipping: {', '.join(offer['shipping_methods'])}")
 
     # A card carries the cheapest offer only; 0 upstream means out of stock,
     # never free - the server reports that as available: false, not a price.

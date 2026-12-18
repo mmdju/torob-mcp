@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { setPaceForTests } from "../dist/http.js";
 import { setUpstreamBase, upstreamBaseUrl, UPSTREAM_BASE_ENV } from "../dist/http.js";
 import { torobGet } from "../dist/http.js";
+import { detailsUrlOf, publicDetailsUrl, toCard } from "../dist/project.js";
 
 // The pacing gap is a fact about Torob, not about these assertions.
 setPaceForTests(0);
@@ -56,6 +57,32 @@ test("a details_url handed out earlier follows the relay too", async () => {
   setUpstreamBase("https://relay.example");
   await torobGet("https://api.torob.com/v4/base-product/details/?search_id=s1&prk=abc");
   assert.equal(seen[0], "https://relay.example/v4/base-product/details/?search_id=s1&prk=abc");
+});
+
+test("a relay details_url is handed out and accepted back, normalised to Torob's URL", async () => {
+  const seen = capture();
+  setUpstreamBase("https://relay.example/base");
+  const canonical = "https://api.torob.com/v4/base-product/details/?search_id=s1&prk=abc";
+  const card = toCard({
+    random_key: "abc",
+    name1: "محصول",
+    price: 1000,
+    more_info_url: canonical,
+  });
+  assert.equal(card.details_url, "https://relay.example/base/v4/base-product/details/?search_id=s1&prk=abc");
+  assert.equal(publicDetailsUrl(canonical), card.details_url);
+  // A caller echoing the relay URL back is accepted and normalised; the fetch
+  // layer routes the canonical URL through the relay again.
+  assert.equal(detailsUrlOf(card.details_url), canonical);
+  await torobGet(detailsUrlOf(card.details_url));
+  assert.equal(seen[0], card.details_url);
+});
+
+test("details_url validation requires the exact path and Torob's host", () => {
+  assert.equal(detailsUrlOf("https://api.torob.com/v4/base-product/details/?prk=abc"), "https://api.torob.com/v4/base-product/details/?prk=abc");
+  assert.equal(detailsUrlOf("https://api.torob.com/v4/base-product/details/extra/?prk=abc"), null);
+  assert.equal(detailsUrlOf("https://api.torob.com/v4/base-product/details/../other/?prk=abc"), null);
+  assert.equal(detailsUrlOf("https://evil.example/v4/base-product/details/?prk=abc"), null);
 });
 
 test("a URL outside the configured upstream is refused before fetching", async () => {
@@ -115,6 +142,9 @@ test("the switch is reversible, and an empty value means Torob", async () => {
 test("a value that cannot be used is refused with the variable's name", () => {
   assert.throws(() => setUpstreamBase("relay.example"), new RegExp(UPSTREAM_BASE_ENV));
   assert.throws(() => setUpstreamBase("http://relay.example"), /must use https/);
+  assert.throws(() => setUpstreamBase("https://user:pass@relay.example"), /credentials/);
+  assert.throws(() => setUpstreamBase("https://relay.example/?x=1"), /query string|fragment/);
+  assert.throws(() => setUpstreamBase("https://relay.example/#x"), /query string|fragment/);
   // Refused, and the base is untouched - a bad value must not half-apply.
   assert.equal(upstreamBaseUrl(), "https://api.torob.com");
 });

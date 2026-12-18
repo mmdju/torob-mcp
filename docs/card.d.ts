@@ -1,13 +1,23 @@
 // Response shapes for torob-mcp. Kept in step with docs/tools.md by hand.
 //
 // Read-only: these are the types an agent can rely on. Optional fields are
-// present only when they carry information - see tools.md for when.
+// present only when they carry information - see docs/tools.md for when.
 
 /** All prices are Toman. `null` means "not available", never 0. */
 export type Toman = number;
 
-/** One seller offer for a product. `products_info` upstream ("فروشنده‌ها"). */
+/** One instalment provider Torob lists on an offer. */
+export interface InstallmentPlan {
+  provider: string | null;
+  title: string | null;
+  description: string | null;
+  url: string | null;
+}
+
+/** One seller offer for a product (`products_info.result[]`, "فروشنده‌ها"). */
 export interface Offer {
+  /** Torob's listing id for this offer row (its own `prk`). */
+  offer_id: string | null;
   listing_title: string | null;
   /** Whether Torob stated stock explicitly, rather than inferring it from price. */
   availability_confirmed: boolean;
@@ -16,7 +26,9 @@ export interface Offer {
   shop_id: string | null;
   /** 0-5, or null only when Torob sends no score. */
   shop_score: number | null;
-  /** Torob sends 0 for nearly every offer even when it sends a score. */
+  /** Torob's own label for the score, e.g. "★۵ (۶ سال در ترب)". */
+  shop_score_text: string | null;
+  /** Torob sends 0 for many offers even when it sends a score. */
   shop_votes: number;
   price_toman: Toman | null;
   price_text: string | null;
@@ -36,8 +48,10 @@ export interface Offer {
    * `url`; this one is for when they are about to click through.
    */
   buy_url: string | null;
-  /** Torob's own sentence about this seller, when it sent one. */
+  /** Torob's own first sentence about this seller, when it sent one. */
   shop_note: string | null;
+  /** Every line of Torob's seller summary (orders, tracked orders, ...). */
+  shop_notes: string[];
   /** Torob's own ad flag for this offer. */
   is_adv: boolean;
   /** Torob's own «پیشنهادی» flag - the site's recommended-seller badge, as sent. */
@@ -48,10 +62,25 @@ export interface Offer {
   postage_fee_toman: Toman | null;
   /** price_toman + stated postage; equals the price when postage is free. */
   delivered_price_toman: Toman | null;
+  /** Extra fee line Torob shows beside the postage, when any. */
+  extra_fee_text: string | null;
+  /** Shipping methods Torob lists, e.g. ["پست", "تیپاکس"]. */
+  shipping_methods: string[];
+  /** Per-method postage lines Torob sends, e.g. "پست: ۸۰۰٫۰۰۰ تومان". */
+  shipping_details: string[];
   /** "enabled" / "disabled" from Torob's guarantee_info. */
   guarantee: string | null;
   /** Instalment (BNPL) providers Torob lists for this offer, by name. */
   installment_providers: string[];
+  /** The same providers with Torob's own title, description and link. */
+  installment_plans: InstallmentPlan[];
+  /** True when Torob flags the offer under the TorobPay credit filter. */
+  accepts_torobpay: boolean;
+  /** True when Torob flags the offer as buyable in instalments. */
+  supports_installment: boolean;
+  /** Torob's cash discount with the TorobPay credit, in Toman. */
+  torobpay_cash_discount_toman: Toman | null;
+  torobpay_cash_discount_text: string | null;
   /** Persian relative time, e.g. "۲ ساعت پیش". */
   last_price_change_date: string | null;
   /** Whether the shop has a public Torob profile page. */
@@ -60,24 +89,63 @@ export interface Offer {
   shop_score_percentile: number | null;
 }
 
+/** Torob's own top-of-page pick for a product. Not always the cheapest offer. */
+export interface BuyBox {
+  shop_name: string | null;
+  price_toman: Toman | null;
+  price_text: string | null;
+  /** Torob's badge, e.g. "ضمانت ترب". */
+  badge: string | null;
+  badge_style: string | null;
+  button_text: string | null;
+  is_guaranteed: boolean;
+  more_sellers_text: string | null;
+  buy_url: string | null;
+  offer_id: string | null;
+  source_type: string | null;
+}
+
 export interface ShoppingListComparison {
   comparison_complete: boolean;
   items: {
-    prk: string; url: string; quantity: number; status: "ok" | "error";
-    name?: string | null; eligible_shop_count?: number; excluded_offers?: number; error?: string | null;
+    prk: string;
+    url: string;
+    quantity: number;
+    status: "ok" | "error";
+    name?: string | null;
+    eligible_shop_count?: number;
+    excluded_offers?: number;
+    error?: string | null;
   }[];
   shops: {
-    shop_id: string; shop_name: string; url: string;
-    covered_items: number; total_items: number; complete: boolean;
-    subtotal_toman: Toman; shipping_included: false; missing_prks: string[];
+    shop_id: string;
+    shop_name: string;
+    url: string;
+    covered_items: number;
+    total_items: number;
+    complete: boolean;
+    subtotal_toman: Toman;
+    shipping_included: false;
+    missing_prks: string[];
     lines: {
-      prk: string; quantity: number; unit_price_toman: Toman; line_total_toman: Toman;
-      listing_title: string | null; buy_url: string | null;
-      shop_score: number | null; shop_votes: number; is_adv: boolean; price_updated: string | null;
+      prk: string;
+      quantity: number;
+      unit_price_toman: Toman;
+      line_total_toman: Toman;
+      listing_title: string | null;
+      buy_url: string | null;
+      shop_score: number | null;
+      shop_votes: number;
+      is_adv: boolean;
+      price_updated: string | null;
     }[];
   }[];
-  shop_count: number; page: number; has_next_page: boolean;
-  favorites_url: string; note: string; attribution: string;
+  shop_count: number;
+  page: number;
+  has_next_page: boolean;
+  favorites_url: string;
+  note: string;
+  attribution: string;
 }
 
 /** A product as it appears in search results: the cheapest offer only. */
@@ -98,13 +166,32 @@ export interface ProductCard {
   is_adv: boolean;
   /** Torob's own details URL for this row; pass it back as `details_url`. */
   details_url: string | null;
+  /** Present only when Torob marks the card with the flag. */
+  has_wiki?: true;
+  has_variant?: true;
+  has_nearby_shop?: true;
+  is_authentic?: true;
 }
 
-/** One product plus its full seller list. */
-export interface ProductDetails extends ProductCard {
+/** One product plus its full seller list and product-page data. */
+export interface ProductDetails {
+  prk: string;
+  name_fa: string | null;
+  name_en: string | null;
+  /** Cheapest available offer (among matching offers when filters are passed), or null. */
+  cheapest_price_toman: Toman | null;
+  available: boolean;
+  availability_note?: string;
+  image: string | null;
+  badges: string[];
+  url: string;
   offers: Offer[];
   offer_count: number;
-  /** Cheapest minus dearest available offer. */
+  /** Present with seller filters. */
+  offer_filters_applied?: Record<string, true>;
+  offers_matching?: number;
+  offers_filter_note?: string;
+  /** Cheapest minus dearest available offer (among matching offers when filtered). */
   price_spread_toman: Toman | null;
   /** Torob's own cheapest and dearest price, before the seller list is sliced. */
   price_range_toman?: { min: Toman | null; max: Toman | null };
@@ -113,8 +200,25 @@ export interface ProductDetails extends ProductCard {
   best_rated_offer: Offer | null;
   /** Cheapest once stated postage is added. */
   cheapest_delivered_offer: Offer | null;
+  /** Torob's own buy box at the top of the product page, when sent. */
+  buy_box?: BuyBox;
   /** How the id was found: remembered, details-url, exact-id, name-search, id-only. */
   resolved_by: string;
+  in_person_count: number;
+  in_person_sellers: InPersonSeller[];
+  in_person_note?: string;
+  in_person_map_url?: string;
+  in_person_truncated?: boolean;
+  in_person_returned?: number;
+  in_person_truncated_note?: string;
+  specs?: SpecItem[];
+  specs_truncated?: boolean;
+  specs_available?: number;
+  variants?: ProductVariant[];
+  category_path?: { id: string; title: string }[];
+  purchase_options?: PurchaseOption[];
+  is_authentic?: boolean;
+  has_wiki?: boolean;
   attribution: string;
 }
 
@@ -142,7 +246,7 @@ export interface InPersonSeller {
   last_price_change_date: string | null;
   fast_delivery: boolean;
   /**
-   * Torob's own grade for this shop in the in-person list (5, 4, 3 …) - the
+   * Torob's own grade for this shop in the in-person list (5, 4, 3 ...) - the
    * badge the site shows beside its name. Torob's trust grade, not the 0-5
    * shopper score an offer carries.
    */
@@ -212,84 +316,41 @@ export interface SearchResponse {
   /** The price group's own floor and ceiling for this result set. */
   price_bounds_toman?: { min: Toman | null; max: Toman | null };
   products: ProductCard[];
-  /** The filter groups this search really accepts - 30 on a typical query. */
+  /** The filter groups this search really accepts - around 30 on a typical query. */
   available_filters: FilterGroup[];
+  available_filters_note?: string;
   /** Present only when the search offers more brands than the preview shows. */
-  /** `value` is the brand id `brand` takes; `slug` is for recognising it. */
   brand_values?: { name: string; value: string; slug: string }[];
   brand_values_note?: string;
   attribution: string;
-  /** Present when the page held more cards than `limit` asked for. */
   truncated?: boolean;
   returned?: number;
   note?: string;
   /** Torob read the query differently and shows what it used instead. */
   query_corrected?: string;
-  /** Category ids for this wording; each is usable as `category` on the next call. */
   suggested_categories?: { id: string; title: string }[];
   category_note?: string;
   /** Present when nothing matched: an empty result is not proof of absence. */
   query_note?: string;
   suggested_queries?: string[];
-  /** Present when the page was out of range. */
   page_clamped?: boolean;
   page_requested?: number;
   page_note?: string;
 }
 
-export interface DetailsResponse {
-  prk: string;
-  name_fa: string | null;
-  cheapest_price_toman: Toman | null;
-  available: boolean;
-  url: string;
-  offer_count: number;
-  price_spread_toman: Toman | null;
-  /** Torob's own cheapest and dearest price for the product. */
-  price_range_toman?: { min: Toman | null; max: Toman | null };
-  cheapest_offer: Offer | null;
-  best_rated_offer: Offer | null;
-  cheapest_delivered_offer: Offer | null;
-  resolved_by: string;
-  /** Present when the cheapest and the best-rated are different shops. */
+export interface DetailsResponse extends ProductDetails {
   cheapest_vs_best_rated?: string;
-  /** Present when postage changes which shop is cheapest overall. */
   cheapest_vs_delivered?: string;
-  offers: Offer[];
-  /** Present when more offers exist than `max_offers` asked for. */
   offers_truncated?: boolean;
   offers_returned?: number;
   note?: string;
-  /** How many shops sell this product in person, before max_in_person slices it. */
-  in_person_count: number;
-  in_person_sellers: InPersonSeller[];
-  /** Says plainly that a shelf price can be old. */
-  in_person_note?: string;
-  in_person_map_url?: string;
-  in_person_truncated?: boolean;
-  in_person_returned?: number;
-  in_person_truncated_note?: string;
-  /** Read from the same response: no extra upstream request. */
-  specs?: SpecItem[];
-  specs_truncated?: boolean;
-  specs_available?: number;
-  variants?: ProductVariant[];
-  category_path?: { id: string; title: string }[];
-  purchase_options?: PurchaseOption[];
-  /** Torob's own flip; absent means "not claimed", never "fake". */
-  is_authentic?: boolean;
-  /** Torob's own flip: product_guide is the call that reads the guide itself. */
-  has_wiki?: boolean;
-  /** Present when Torob's own availability overrode the price-derived answer. */
-  availability_note?: string;
-  attribution: string;
 }
 
 /** One section of Torob's own guide for a product. */
 export interface GuideSection {
   /** Torob's own heading, e.g. "نقاط قوت"; null for text before the first one. */
   heading: string | null;
-  /** The heading's text, with markup removed and entities decoded. */
+  /** The section's text, with markup removed and entities decoded. */
   text: string;
 }
 
@@ -298,7 +359,6 @@ export interface ProductGuide {
   prk: string;
   title: string | null;
   sections: GuideSection[];
-  /** Characters in the whole guide, before the requested cap. */
   text_length: number;
   truncated?: boolean;
   note?: string;
@@ -319,7 +379,7 @@ export interface CompareRow {
   best_rated_shop?: string | null;
   best_rated_score?: number | null;
   url?: string;
-  /** Always present: null when this row was read, the reason when it was not - the other rows still answer. */
+  /** Always present: null when this row was read, the reason when it was not. */
   error: string | null;
 }
 
@@ -337,17 +397,11 @@ export interface BestValueResponse {
   query: string;
   budget_toman: Toman | null;
   total_matches: number;
-  /** Torob's own count is approximate; page with has_next_page. */
   total_matches_note: string;
   out_of_stock_excluded: number;
   matches_in_budget: number;
   best_value: ProductCard | null;
   picks: ProductCard[];
-  /**
-   * Present with include_delivery: the cheapest picks with their postage. A
-   * pick whose seller list could not be read carries only `prk` and
-   * `delivery_error` - `delivery_note` counts those as unread, not as read.
-   */
   delivered?: {
     prk: string;
     name_fa?: string | null;
@@ -357,7 +411,6 @@ export interface BestValueResponse {
   }[];
   delivery_note?: string;
   attribution: string;
-  /** Present when nothing fit: says what the cheapest in-stock result was. */
   budget_note?: string;
   suggested_queries?: string[];
 }
@@ -366,7 +419,6 @@ export interface SuggestResponse {
   query: string;
   suggestions: string[];
   next: string;
-  /** Present when shop entries were dropped from the autocomplete answer. */
   note?: string;
 }
 
@@ -383,9 +435,7 @@ export interface CategoryNode {
   slug: string | null;
   image: string | null;
   url: string | null;
-  /** Products upstream has under this category. */
   product_count: number;
-  /** Derived from product_count: whether it is worth walking into. */
   has_children: boolean;
   parent_id: string | null;
 }
@@ -404,29 +454,37 @@ export interface LocationsResponse {
   count: number;
   provinces?: { id: string; name: string }[];
   cities?: { id: string; name: string; province_id: string | null }[];
-  /** The cities Torob's visitors pick most; provinces mode only. */
   popular_cities?: { id: string; name: string; province_id: string | null }[];
   province_id?: string;
   search?: string;
   next?: string;
+  total?: number;
+  truncated?: boolean;
+  note?: string;
 }
 
-/** A featured banner. Merchandising, not shop data - some point off torob.com. */
-export interface SpecialOffer {
-  group: string | null;
+/** One entry on Torob's featured-offers page: a product collection or a banner. */
+export interface SpecialOfferEntry {
   title: string | null;
   description: string | null;
   image: string | null;
+  /** Only browser-openable http(s) URLs; api.torob.com endpoints are omitted. */
   url: string | null;
+  /** Sample cards for a product collection (each with prk and details_url). */
+  products?: ProductCard[];
+  /** How many products Torob lists in this collection before the cap. */
+  products_total?: number;
 }
 
-export interface OffersResponse {
+export interface SpecialOffersResponse {
   count: number;
-  offers: SpecialOffer[];
+  total_groups: number;
+  groups: SpecialOfferEntry[];
   note: string;
+  attribution: string;
 }
 
-/** One month on Torob's chart. `date` is Torob's own label, as sent. */
+/** One dated point on Torob's chart. `date` is Torob's own label, as sent. */
 export interface PricePoint {
   date: string;
   value: Toman;
@@ -434,17 +492,14 @@ export interface PricePoint {
 
 /** One series of the chart, e.g. "میانگین قیمت" (average) or "کمترین قیمت". */
 export interface PriceSeries {
-  /** Torob's own series name; quote it rather than renaming it. */
   label: string;
   color: string | null;
-  /** Oldest first, inside the window that was asked for. */
   points: PricePoint[];
   latest: PricePoint | null;
   lowest: PricePoint | null;
   highest: PricePoint | null;
 }
 
-/** One entry of Torob's own price-change feed. */
 export interface PriceChange {
   title: string;
   description: string | null;
@@ -457,7 +512,6 @@ export interface PriceHistoryResponse {
   /** How many dated points Torob charts in total, before `months`. */
   points_available: number;
   series: PriceSeries[];
-  /** One plain sentence built from the numbers above. */
   reading: string | null;
   last_modified: string | null;
   last_modified_note: string;
@@ -465,7 +519,6 @@ export interface PriceHistoryResponse {
   changes?: PriceChange[];
   changes_note?: string;
   window_note?: string;
-  /** Present only when Torob charts nothing for this product yet. */
   note?: string;
   attribution: string;
 }
@@ -480,16 +533,13 @@ export interface ShopProfileResponse {
   website: string | null;
   logo: string | null;
   is_marketplace: boolean;
-  /** Torob's own word, e.g. "فعال". */
   status: string | null;
   active_since: string | null;
   active_time: string | null;
   last_updated: string | null;
   score: number | null;
   score_percentile: number | null;
-  /** Up/down votes shoppers left on the shop's profile; null when Torob sends none. */
   votes: { up: number | null; down: number | null };
-  /** Torob's own sentences, including any violation note. */
   score_notes: string[];
   trust_seal: { level: string | null; valid_until: string | null; notes: string[] };
   support: { schedule: string | null; badges: string[] } | null;
@@ -498,7 +548,6 @@ export interface ShopProfileResponse {
   about: { title: string; text: string; link: string | null }[];
   guarantee: string | null;
   url: string;
-  /** Present only with include_products. */
   catalogue_count?: number;
   catalogue_page?: number;
   catalogue_has_next_page?: boolean;
@@ -510,7 +559,6 @@ export interface ShopProfileResponse {
   attribution: string;
 }
 
-/** One row of Torob's shop directory. */
 export interface ShopSummary {
   id: string;
   name: string;
@@ -519,6 +567,8 @@ export interface ShopSummary {
   is_marketplace: boolean;
   logo: string | null;
   url: string;
+  guarantee: string | null;
+  accepts_torobpay: boolean | null;
 }
 
 export interface FindShopsResponse {
@@ -530,14 +580,15 @@ export interface FindShopsResponse {
   has_next_page: boolean;
   shops: ShopSummary[];
   note: string;
+  page_clamped?: boolean;
+  page_requested?: number;
+  page_note?: string;
 }
 
 export interface SearchByImageResponse {
-  /** Torob's echo of the image it looked at. */
   image_url: string;
   page: number;
   has_next_page: boolean;
-  /** Present when Torob recognised the picture as one specific product. */
   matched_product?: ProductCard;
   detected_objects?: string[];
   products: ProductCard[];
@@ -550,7 +601,6 @@ export interface TrendsResponse {
   trends: {
     query: string;
     category_id: string | null;
-    /** One product that wording currently returns; open it by prk. */
     sample: ProductCard | null;
   }[];
   note: string;

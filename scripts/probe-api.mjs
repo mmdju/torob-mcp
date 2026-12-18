@@ -59,6 +59,9 @@ if (rows.length) {
 
 // 2. details - the seller list, which is the reason this server exists
 const more = rows[0]?.more_info_url;
+// Search cards no longer carry shop_id (measured 2026-12-18); take it from the
+// first seller offer on the details payload so the shop checks below still run.
+let shopId = null;
 if (more) {
   const path = more.replace(BASE, "");
   const details = await get(path, "details (from more_info_url)");
@@ -77,8 +80,14 @@ if (more) {
     `  specs=${details.json?.key_specs?.length ?? 0} key / ${details.json?.structural_specs?.headers?.length ?? 0} table(s), ` +
       `variants=${details.json?.variants?.length ?? 0}, breadcrumbs=${details.json?.breadcrumbs?.length ?? 0}`
   );
+  out.push(
+    `  new signals: buy_box=${details.json?.new_buy_box_button_text ? "yes" : "no"} ` +
+      `torobpay_offers=${offers.filter((o) => o?.is_filtered_by_torobpay).length} ` +
+      `guarantee_offers=${offers.filter((o) => o?.guarantee_info?.status === "enabled").length}`
+  );
   if (offers.length) {
     const o = offers[0];
+    shopId = offers.find((row) => row?.shop_id)?.shop_id ?? null;
     out.push(`  offer fields: ${Object.keys(o).join(",")}`);
     out.push(`  first offer: ${o.shop_name} ${o.price_text ?? o.price} score=${o.shop_score ?? "-"} votes=${o.shop_votes_count ?? "-"}`);
   } else {
@@ -90,9 +99,8 @@ if (more) {
 
 // 3. every other endpoint a tool relies on, checked so an upstream change shows
 // up here before it shows up as a wrong answer. The shop and price rows are
-// keyed on ids taken from the search result above, so this stays a real probe
+// keyed on ids taken from the payloads above, so this stays a real probe
 // rather than a list of guesses.
-const shopId = search.json?.results?.[0]?.shop_id;
 const prk = rows[0]?.random_key;
 const ENDPOINTS = [
   ["/suggestion2/?q=phone&source=next_desktop", "suggestion2"],
@@ -117,8 +125,14 @@ for (const [path, label] of ENDPOINTS) {
   }
   const r = await get(path, label);
   if (r.json) {
-    const sample = Array.isArray(r.json) ? r.json[0] : r.json.results?.[0] ?? r.json;
-    out.push(`  sample: ${JSON.stringify(sample).slice(0, 100)}`);
+    if (label === "special-offers") {
+      const groups = Array.isArray(r.json.results) ? r.json.results : [];
+      const withProducts = groups.filter((g) => Array.isArray(g?.base_products) && g.base_products.length).length;
+      out.push(`  groups=${groups.length} with base_products=${withProducts}`);
+    } else {
+      const sample = Array.isArray(r.json) ? r.json[0] : r.json.results?.[0] ?? r.json;
+      out.push(`  sample: ${JSON.stringify(sample).slice(0, 100)}`);
+    }
   }
   await sleep(1200);
 }

@@ -4,7 +4,7 @@
 // guard that matters. These tests set a tiny budget and watch it work.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cacheSet, cached, cachedGet, cacheStatsForTests, setCacheLimitsForTests } from "../dist/cache.js";
+import { cacheSet, cached, cachedGet, cacheStatsForTests, clearCacheForTests, setCacheLimitsForTests } from "../dist/cache.js";
 
 test.afterEach(() => setCacheLimitsForTests(null));
 
@@ -75,6 +75,22 @@ test("a value the caller refuses is answered but never stored", async () => {
   assert.equal(cachedGet("d:x"), undefined, "but the value is not filed under the id it disagreed with");
   await cached("d:x", 60000, fn, { accept });
   assert.equal(calls, 2, "so the next reader pays for a fresh fetch instead of inheriting the mismatch");
+});
+
+test("a response that started before a cache clear cannot repopulate it", async () => {
+  setCacheLimitsForTests({ maxEntries: 10, maxBytes: 1024 });
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const old = cached("cleared", 60000, async () => {
+    await gate;
+    return { n: 1 };
+  });
+  clearCacheForTests();
+  release();
+  assert.deepEqual(await old, { n: 1 }, "the in-flight caller still gets its answer");
+  assert.equal(cachedGet("cleared"), undefined, "but the clear is not undone by the late response");
+  assert.deepEqual(await cached("cleared", 60000, async () => ({ n: 2 })), { n: 2 });
+  assert.deepEqual(cachedGet("cleared"), { n: 2 });
 });
 
 test("a value the caller accepts is stored, and the option is optional", async () => {

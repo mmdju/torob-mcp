@@ -127,7 +127,7 @@ test("the bundle is a build artifact, not something the repository tracks", () =
   // Nor does it belong in the npm tarball: the bundle is built from a checkout,
   // which is the only place dist/ and the dependency tree both exist.
   const files = (pkg.files ?? []).map((f) => f.replace(/\/$/, ""));
-  for (const not in ["manifest.json", ".mcpbignore"]) {
+  for (const not of ["manifest.json", ".mcpbignore"]) {
     assert.ok(!files.includes(not), `${not} has no place in the npm package`);
   }
 });

@@ -605,12 +605,32 @@ test("an id-only answer for another product is never remembered as this one", as
   assert.equal(out.name_fa, "گوشی ایفون ۱۳", "the mismatched answer from the probe must not come back from cache");
 });
 
+test("a details_url without a matching prk is refused before any fetch", async () => {
+  let calls = 0;
+  stub(() => {
+    calls += 1;
+    return detailsPayload;
+  });
+  const id = "66666666-6666-4666-8666-666666666666";
+  await assert.rejects(
+    () => run("product_details", { prk: id, details_url: "https://api.torob.com/v4/base-product/details/?search_id=s9" }),
+    /carries no prk/
+  );
+  await assert.rejects(
+    () =>
+      run("product_details", {
+        prk: id,
+        details_url: "https://api.torob.com/v4/base-product/details/?search_id=s9&prk=77777777-7777-4777-8777-777777777777",
+      }),
+    /different product/
+  );
+  assert.equal(calls, 0, "a details_url that cannot be tied to the requested id is refused before upstream");
+});
+
 test("a details_url that opens another product is answered, and never filed under this id", async () => {
-  // The details_url path is the other caller that can be handed a different
-  // product: the caller echoes a URL back, and the id inside it is only
-  // compared when the URL carries one. Here it does not - so the only thing
-  // that can catch the mismatch is the payload itself, the same rule the
-  // id-only probe above already follows.
+  // Even a URL that carries the matching prk can be answered with a different
+  // product upstream; the page that was really opened is the answer to this
+  // call, but the payload must not be filed under the id it disagreed with.
   const wanted = "prk-wanted-1111";
   let wrong = true;
   stub((url) => {
@@ -621,8 +641,7 @@ test("a details_url that opens another product is answered, and never filed unde
     }
     return { results: [], count: 0, next: "" };
   });
-  // No prk in the URL, so there is nothing to compare against before opening it.
-  const detailsUrl = "https://api.torob.com/v4/base-product/details/?search_id=s9";
+  const detailsUrl = `https://api.torob.com/v4/base-product/details/?search_id=s9&prk=${wanted}`;
 
   const first = await run("product_details", { prk: wanted, details_url: detailsUrl });
   assert.equal(first.name_fa, "محصول دیگری", "the page that was really opened is the answer to this call");

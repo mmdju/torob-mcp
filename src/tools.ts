@@ -43,6 +43,7 @@ import {
   similarProducts,
   specialOffers,
   suggestTerms,
+  summarizeOffers,
   trendingSearches,
 } from "./project.js";
 
@@ -438,11 +439,14 @@ const detailsTool: ToolDef = {
   title: "Product details with every seller offer",
   description:
     "One Torob product plus EVERY seller offer, sorted cheapest first, with each shop's score, vote count, " +
-    "stated postage, guarantee, instalment providers, delivery and discount info. This is the call that " +
-    "answers 'who sells this cheapest' and 'is that shop any good'. Pass the prk from a search_products " +
-    "result plus that card's details_url, or a full torob.com product URL. " +
-    "An offer with available false is out of stock; price_unreliable is Torob's own warning about that price. " +
-    "cheapest_delivered_offer adds stated postage to the price; resolved_by says how the id was found.",
+    "Torob's own seller summary, stated postage and shipping methods, guarantee, instalment options, " +
+    "TorobPay cash discount and discount info. This is the call that answers 'who sells this cheapest' and " +
+    "'is that shop any good'. Pass the prk from a search_products result plus that card's details_url, or a " +
+    "full torob.com product URL. Returns Torob's own buy_box (often a guaranteed seller, not always the " +
+    "cheapest), the cheapest / best-rated / cheapest-delivered picks and the price spread. An offer with " +
+    "available false is out of stock; price_unreliable is Torob's own warning about that price. Optional " +
+    "guarantee_only, torobpay_only and installment_only narrow the seller list and the picks to matching " +
+    "offers; offer_count still reports every seller Torob sent.",
   inputSchema: {
     type: "object",
     properties: {
@@ -458,6 +462,18 @@ const detailsTool: ToolDef = {
         description:
           "How many in-person shops to return (default 10, max 30). Torob carries them in the same response, so this costs nothing upstream.",
       },
+      guarantee_only: {
+        type: "boolean",
+        description: "Only consider seller offers with Torob's guarantee enabled (دارای ضمانت ترب).",
+      },
+      torobpay_only: {
+        type: "boolean",
+        description: "Only consider seller offers Torob marks as accepting the TorobPay credit (با اعتبار ترب‌پی).",
+      },
+      installment_only: {
+        type: "boolean",
+        description: "Only consider seller offers buyable in instalments (خرید قسطی).",
+      },
     },
     required: ["prk"],
   },
@@ -467,15 +483,42 @@ const detailsTool: ToolDef = {
     const maxOffers = clampLimit(args.max_offers, 10, 30);
     const maxInPerson = clampLimit(args.max_in_person, 10, 30);
     const found = await productDetails(prk, { detailsUrl: args.details_url });
-    const cheapest = found.cheapest_offer;
-    const best = found.best_rated_offer;
 
-    const delivered = found.cheapest_delivered_offer;
+    const offerFilters: Record<string, true> = {};
+    let offers = found.offers;
+    if (args.guarantee_only === true) {
+      offerFilters.guarantee_only = true;
+      offers = offers.filter((o) => o.guarantee === "enabled");
+    }
+    if (args.torobpay_only === true) {
+      offerFilters.torobpay_only = true;
+      offers = offers.filter((o) => o.accepts_torobpay);
+    }
+    if (args.installment_only === true) {
+      offerFilters.installment_only = true;
+      offers = offers.filter((o) => o.supports_installment);
+    }
+    const filtered = Object.keys(offerFilters).length > 0;
+    const summary = filtered
+      ? summarizeOffers(offers)
+      : {
+          cheapest_offer: found.cheapest_offer,
+          best_rated_offer: found.best_rated_offer,
+          cheapest_delivered_offer: found.cheapest_delivered_offer,
+          price_spread_toman: found.price_spread_toman,
+        };
+    const cheapest = summary.cheapest_offer;
+    const best = summary.best_rated_offer;
+    const delivered = summary.cheapest_delivered_offer;
+
     return {
       prk: found.prk,
       name_fa: found.name_fa,
       name_en: found.name_en,
-      cheapest_price_toman: found.price_toman,
+      // With seller filters, the headline price must describe the matching
+      // offers; an empty filter result has no cheapest price rather than the
+      // unfiltered card price.
+      cheapest_price_toman: filtered ? (cheapest?.price_toman ?? null) : found.price_toman,
       available: found.available,
       // Torob's own reason when it says the product cannot be bought - the price
       // on it is then history, not an offer.
@@ -485,9 +528,22 @@ const detailsTool: ToolDef = {
       url: found.url,
       resolved_by: found.resolved_by,
       offer_count: found.offer_count,
+      ...(found.buy_box ? { buy_box: found.buy_box } : {}),
+      ...(filtered
+        ? {
+            offer_filters_applied: offerFilters,
+            offers_matching: offers.length,
+            ...(offers.length === 0
+              ? {
+                  offers_filter_note:
+                    "No seller offer matched those seller filters. Widen or drop them, or call product_details without filters.",
+                }
+              : {}),
+          }
+        : {}),
       // The number that makes this more than a search: how much the same
       // product costs depending on who you buy it from.
-      price_spread_toman: found.price_spread_toman,
+      price_spread_toman: summary.price_spread_toman,
       cheapest_offer: cheapest,
       best_rated_offer: best,
       cheapest_delivered_offer: delivered,
@@ -503,9 +559,13 @@ const detailsTool: ToolDef = {
               `${delivered.shop_name} at ${delivered.delivered_price_toman} Toman delivered is the lowest.`,
           }
         : {}),
-      offers: found.offers.slice(0, maxOffers),
-      ...(found.offers.length > maxOffers
-        ? { offers_truncated: true, offers_returned: maxOffers, note: `${found.offer_count} offers exist; showing the ${maxOffers} cheapest.` }
+      offers: offers.slice(0, maxOffers),
+      ...(offers.length > maxOffers
+        ? {
+            offers_truncated: true,
+            offers_returned: maxOffers,
+            note: `${filtered ? `${offers.length} matching offers` : `${found.offer_count} offers`} exist; showing the ${maxOffers} cheapest.`,
+          }
         : {}),
       // The in-person shops ride along in the same payload, so this section
       // costs nothing upstream - but its prices are the shops' own and can be
@@ -883,12 +943,11 @@ const categoriesTool: ToolDef = {
     const id = str(args.id).trim();
     if (!id) throw usageError("browse_categories needs a category id. Start with '1' for the top level.");
     const limit = clampLimit(args.limit, 20, 30);
-    const found = await categoryChildren(id, limit);
+    const found = await categoryChildren(id);
     // Upstream does not honour `size` on this endpoint - measured: size=5 came
-    // back with 22 rows - so `limit` only steered the has_more guess while the
-    // caller got every row back. Every other list here slices to its limit;
-    // this one was the exception, and a limit nobody enforces is a promise the
-    // schema should not make.
+    // back with 22 rows - so the cap is applied here and `has_more` is decided
+    // from the full list the server holds, not from a cached page.
+    const hasMore = found.categories.length >= limit;
     const categories = found.categories.slice(0, limit);
     return {
       parent_id: found.parent,
@@ -898,7 +957,7 @@ const categoriesTool: ToolDef = {
       // sends no total here, so a category with exactly `limit` children looks
       // the same as one with twice as many. The note says which kind of answer
       // it is, and does not tell anyone to raise a limit already at its max.
-      ...(found.has_more
+      ...(hasMore
         ? {
             has_more: true,
             note:
@@ -988,23 +1047,34 @@ const offersTool: ToolDef = {
   name: "special_offers",
   title: "Torob's current special offers",
   description:
-    "The deals Torob is featuring right now - merchandising, not shop data. Useful for 'anything cheap " +
-    "right now?' and seasonal campaigns. It is NOT the seller list for a product: for that, use " +
-    "product_details. A small fixed list, at most half an hour old.",
+    "The deals and product collections Torob is featuring right now - merchandising, not shop data. Use it " +
+    "for 'anything on deal?' and seasonal campaigns. Product collections carry sample cards from the products " +
+    "Torob lists in that group (with prk and details_url); banner tiles carry a link and an image. It is NOT " +
+    "the seller list for a product: for that, use product_details. A cached view at most half an hour old.",
   inputSchema: {
     type: "object",
     properties: {
-      limit: { type: "number", description: "How many offers (default 10, max 30)." },
+      limit: { type: "number", description: "How many groups/entries to return (default 10, max 30)." },
+      products_per_group: {
+        type: "number",
+        description:
+          "How many sample product cards per product collection (default 3, max 10). products_total says how many Torob lists.",
+      },
     },
     required: [],
   },
   async run(args) {
     const limit = clampLimit(args.limit, 10, 30);
-    const offers = await specialOffers(limit);
+    const productsPerGroup = clampLimit(args.products_per_group, 3, 10);
+    const found = await specialOffers(limit, productsPerGroup);
     return {
-      count: offers.length,
-      offers,
-      note: "Torob's featured deals. For one product's sellers, use product_details instead.",
+      count: found.groups.length,
+      total_groups: found.total_groups,
+      groups: found.groups,
+      note:
+        "Torob's featured deals and product collections. Cards carry the cheapest offer only; for one product's " +
+        "sellers, use product_details instead.",
+      attribution: ATTRIBUTION,
     };
   },
 };

@@ -5,9 +5,21 @@
 // worse than no line.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { INSTRUCTIONS, VERSION } from "../dist/server.js";
 import { READ_ONLY, TOOLS } from "../dist/tools.js";
+
+// Every hand-written source file, excluding the generated bundles (fonts,
+// landing page and the OG image are embedded bytes, not logic).
+const sourceFiles = [
+  "../src/tools.ts",
+  "../src/shopping-list.ts",
+  "../src/server.ts",
+  ...readdirSync(new URL("../src/core/", import.meta.url))
+    .filter((name) => name.endsWith(".ts"))
+    .map((name) => `../src/core/${name}`),
+];
+const readSource = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 
 test("every tool is named in the server instructions", () => {
   for (const tool of TOOLS) {
@@ -46,6 +58,18 @@ test("instructions name no tool that does not exist", () => {
     "shop_id",
     "image_url",
     "shop_type",
+    "buy_box",
+    "shop_notes",
+    "shipping_methods",
+    "accepts_torobpay",
+    "supports_installment",
+    "torobpay_cash_discount_toman",
+    "guarantee_only",
+    "torobpay_only",
+    "installment_only",
+    "has_wiki",
+    "offer_count",
+    "include_changes",
   ]);
   for (const token of INSTRUCTIONS.match(/\b[a-z][a-z0-9]*_[a-z_]+\b/g) ?? []) {
     assert.ok(
@@ -72,9 +96,7 @@ test("every response field the instructions promise really exists", () => {
   // a lie that the agent acts on - so every field the instructions name as an
   // answer is checked against the two files that build the answers, not a
   // hand-picked three of them.
-  const shapes = ["../src/project.ts", "../src/tools.ts"]
-    .map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))
-    .join("\n");
+  const shapes = sourceFiles.map(readSource).join("\n");
   const promised = [
     "price_toman",
     "price_unreliable",
@@ -92,6 +114,11 @@ test("every response field the instructions promise really exists", () => {
     "shop_id",
     "prk",
     "offers",
+    "buy_box",
+    "shop_notes",
+    "shipping_methods",
+    "torobpay_cash_discount_toman",
+    "has_wiki",
   ];
   for (const field of promised) {
     assert.ok(shapes.includes(field), `instructions promise '${field}' but neither project.ts nor tools.ts has it`);
@@ -135,7 +162,7 @@ test("every maximum a schema advertises is the maximum the code enforces", () =>
   // quietly returned 24 with nothing saying so, which is the same class of
   // quiet wrongness as a silent page clamp. One chunk per tool keeps a promise
   // and the clamp that keeps it inside the same comparison.
-  const src = readFileSync(new URL("../src/tools.ts", import.meta.url), "utf8");
+  const src = readSource("../src/tools.ts");
   const tools = src.split(/const \w+Tool: ToolDef = \{/).slice(1);
   assert.ok(tools.length >= 14, `expected to split out the tool definitions, found ${tools.length}`);
 

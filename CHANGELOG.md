@@ -2,6 +2,52 @@
 
 Releases of the service (`https://torob-mcp.mmdju3.workers.dev/mcp`) and of the code in this repository. Dates are UTC.
 
+## 0.6.0 - 2026-12-18
+
+A rebuild of the projection layer, a pass over the docs, and the Torob signals that appeared since 0.5.12. Every new shape was checked against a live response on 2026-12-18 before it was projected.
+
+### Added
+
+- **`product_details` carries Torob's buy box (`buy_box`).** The seller Torob puts at the top of the product page (`new_buy_box_*`): `shop_name`, `price_toman`, `price_text`, `badge` (measured live: `"ضمانت ترب"`), `badge_style`, `button_text`, `is_guaranteed`, `more_sellers_text`, `buy_url`, `offer_id` and `source_type`. It is often not the cheapest offer, so it travels separately from `cheapest_offer`; the buy link passes the same Torob-redirect gate as every other purchase link.
+- **Offers carry Torob's newer signals.** Each offer now has `offer_id`, `shop_score_text`, `shop_notes[]` (all lines of Torob's seller summary, not just the first), `extra_fee_text`, `shipping_methods[]`, `shipping_details[]`, `installment_plans[]` (provider, title, description, link), `accepts_torobpay`, `supports_installment`, `torobpay_cash_discount_toman` and `torobpay_cash_discount_text`. Measured on one phone: 85 offers with Torob's guarantee, 45 with instalments, 12 under the TorobPay credit filter and 7 with a cash discount, all previously dropped on the floor.
+- **`product_details` seller filters:** `guarantee_only`, `torobpay_only` and `installment_only` narrow the offers and recompute `cheapest_offer`, `best_rated_offer`, `cheapest_delivered_offer` and `price_spread_toman` from the matching offers. The response reports `offer_filters_applied`, `offers_matching` and `offers_filter_note` when nothing matches; `offer_count` still reports every seller Torob sent.
+- **Search cards carry Torob's flags** only when true: `has_wiki` (a `product_guide` exists), `has_variant`, `has_nearby_shop`, `is_authentic`.
+- **`special_offers` was rebuilt for Torob's current page shape.** The upstream page now sends product collections with 16 `base_products` cards beside the group item, plus banner tiles and a nearby-shops widget. The tool returns groups with sample cards (`products[]` with `prk` and `details_url`, capped by `products_per_group`, and `products_total`), banner tiles with browser-openable URLs, and skips the widget that has neither a link nor products. `api.torob.com` endpoints are no longer handed out as page links.
+- **`find_shops` rows carry `guarantee` and `accepts_torobpay`** when Torob sends them; `list_locations`' `popular_cities` now keep the `province_id` Torob sends instead of reporting null.
+- **`tests/signals.test.mjs`** covers the new fields, the buy box, the seller filters and the empty-filter answer. **`tests/docs.test.mjs`** gates the documentation: every tool is named in both readmes and the tool reference, the tool count is 16, and no merge marker or stale "monthly" claim remains.
+
+### Fixed
+
+- **Threshold-based free shipping was read as unconditional.** Torob sends `shipping_badge.lead: { free: true }` for phrases like "ارسال رایگان از ۱۵٬۰۰۰٬۰۰۰ تومان"; `free_shipping` now comes only from `more_info.free_shipping`, and the number in a threshold/free/unknown postage line is no longer parsed as a postage fee.
+- **`payment_on_delivery` sentences were turned into `false`.** Torob sometimes sends the description as a string rather than a boolean; a present, non-negative sentence now reads `true`, a negative sentence `false`, and silence stays `null`.
+- **Filtered `product_details` now moves the headline price too.** With `guarantee_only`, `torobpay_only` or `installment_only`, `cheapest_price_toman` follows the matching offers and is `null` when none match, instead of quoting the unfiltered card price.
+- **Small projection fixes:** `purchaseOptionsOf` keeps missing seller counts `null`; the buy box falls back to the legacy fields when the new ones are empty strings; `priceBoundsOf` and `brandValuesOf` also read `available_filters`; remembered name-only ids report `url: null` rather than `""`.
+- **Details URL validation tightened:** only the exact `/v4/base-product/details/` path is accepted (no subpaths), and a caller-supplied `details_url` must carry the same `prk` as the request. A relay-hosted details URL handed out under `TOROB_API_BASE` is accepted back and normalised.
+- **`TOROB_API_BASE` details URLs:** cards now hand out `details_url` on the relay base when one is configured, so the promise that every handed-out link stays off the walled host is true; the URL validation accepts it.
+- **Local store privacy:** shared filter memory is keyed by a one-way hash instead of the raw query wording, and `state.json` is written atomically with mode 0600 where supported. SECURITY.md now describes the file accurately.
+- **HTTP and runtime hardening:** the wall is re-checked after the pacing wait while the slot is held; a cache clear can no longer be repopulated by an older in-flight response; the local HTTP server decodes request bodies from Buffers (split multi-byte Persian characters are safe) and answers 413 instead of resetting the connection on an oversized body.
+
+### Changed
+
+- **The projection layer was split by concern under `src/core/`** (`cards`, `offers`, `product-content`, `filters`, `search`, `details`, `content`, `price`, `shops`, `guide`, `places`, `state`, `ids`, `raw`), with `src/project.ts` re-exporting the same public surface so tools, scripts and tests keep one import site. The cache key for ordered filters is now canonical, category children are cached per parent with `has_more` computed from the full list (upstream ignores `size`), and seller summaries are computed by one shared `summarizeOffers` helper used by both `product_details` and its filters.
+- **Upstream relay validation:** `TOROB_API_BASE` now also refuses credentials, a query string or a fragment instead of silently dropping them.
+- **HTTP pacing:** a caller refused by the closed wall gate no longer advances the pacing floor for the callers behind it, and timeout detection checks the error name instead of only the message text.
+- **The cache lifetime words match the code:** `ATTRIBUTION`, the server instructions and the docs now say search and product prices are cached for at most half an hour while charts, guides, shop profiles and location lists can be older, instead of claiming every answer is at most half an hour old.
+- **Documentation rewritten:** `README.md`, `README_FA.md`, `docs/tools.md`, `docs/architecture.md`, `docs/card.d.ts`, `SECURITY.md` and `examples/sample-calls.md` now describe 16 tools everywhere (the MCPB section still said 14), include `compare_shopping_list` and `product_guide` in the tool tables, remove the leftover merge marker `>>>>>>> pr-9` from `docs/tools.md`, fix the Persian README's reversed sentence and wording, and describe Torob's dated chart points instead of monthly ones. `docs/card.d.ts` no longer pretends `product_details` returns every `ProductCard` field.
+- **`scripts/verify-live.mjs`** now checks the offer seller summary, shipping methods, buy box when present, and the product collections in `special_offers`; its stale comment about a non-public repository and its "month(s)" label are gone. **`scripts/probe-api.mjs`** takes `shop_id` from the first offer on the product details payload, because search cards no longer carry it; the shop profile and catalogue checks were being skipped on every run. **`scripts/build-mcpb.mjs`** now checks every staged `dist/` module (including `dist/core/*`) in the unpacked archive.
+- **Test fixes:** `tests/mcpb.test.mjs` used `for ... in` over an array (checking array indices instead of the two filenames) and now uses `for ... of`; `tests/agent-surface.test.mjs` reads the split source files and the new instruction fields; `tests/version-sync.test.mjs` also holds the lockfile's package version to `package.json`; `tsconfig.json` enables `noUnusedLocals` and `noUnusedParameters`.
+
+### Dependencies
+
+- `@modelcontextprotocol/sdk` 1.32.2 -> 1.32.3.
+- `wrangler` 4.160.1 -> 4.176.0, `typescript` ^5.9.3, `@types/node` ^22.20.8.
+- `npm audit --omit=dev` is clean (the critical `cross-spawn` finding via the SDK is gone). The full audit still reports advisories inside the pinned `@anthropic-ai/mcpb` dev tool (`tmp` via `external-editor`, and its bundled `zod`); there is no fixed release of that CLI yet and it never ships in the runtime or the bundle.
+
+### Coverage
+
+- 265 tests pass (243 before, plus expanded discovery, signals, shops, relay, tools, cache and docs gates), while `npm run typecheck` and the MCPB bundle build also pass.
+- Verified live on 2026-12-18: direct Torob API from the dev machine answered every endpoint (probe: no challenge), the worker health/landing/handshake/tool list passed, and the hosted worker's Torob call was challenged at the time of the check, which is the documented wall behaviour, not a deployment fault.
+
 ## 0.5.12 - 2026-11-14
 
 Six external pull requests, reviewed line by line against main and merged in one pass: a sixteenth tool, a packaging format, and four hardening fixes. Two of them needed work after the merge - one had been cut against an older tree, one arrived with a merge that had silently dropped changelog entries - and both were brought onto the current tree before landing.

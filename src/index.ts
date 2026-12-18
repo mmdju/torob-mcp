@@ -56,25 +56,32 @@ async function main() {
       }
       if (req.method === "POST" && path === "/mcp") {
         res.setHeader("access-control-expose-headers", CORS_HEADERS["access-control-expose-headers"]);
-        let body = "";
+        // Collect Buffers and decode once at the end: string-concatenating
+        // chunks can split a multi-byte Persian character across boundaries.
+        const chunks: Buffer[] = [];
+        let size = 0;
         let tooBig = false;
         req.on("data", (c: Buffer | string) => {
           if (tooBig) return;
-          body += c;
+          const chunk = Buffer.isBuffer(c) ? c : Buffer.from(c);
+          size += chunk.length;
           // Unbounded bodies OOM the process before routing runs.
-          if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) {
+          if (size > MAX_BODY_BYTES) {
             tooBig = true;
-            body = "";
-            try {
-              req.destroy();
-            } catch {
-              /* ignore */
+            chunks.length = 0;
+            if (!res.headersSent) {
+              res.writeHead(413, { "content-type": "text/plain; charset=utf-8" }).end("Body too large");
             }
-            if (!res.headersSent) res.writeHead(413).end("Body too large");
+            return;
           }
+          chunks.push(chunk);
+        });
+        req.on("error", () => {
+          if (!res.headersSent) res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Bad request");
         });
         req.on("end", async () => {
           if (tooBig || res.writableEnded) return;
+          const body = chunks.length ? Buffer.concat(chunks).toString("utf8") : "";
           let parsed: unknown;
           try {
             parsed = body ? JSON.parse(body) : undefined;

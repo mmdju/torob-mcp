@@ -82,6 +82,12 @@ function upstreamBaseProblem(value: string): string | null {
   if (url.protocol !== "https:") {
     return `${UPSTREAM_BASE_ENV} must use https: a plain-http relay would put every search, price and product id on the wire in the clear.`;
   }
+  if (url.username || url.password) {
+    return `${UPSTREAM_BASE_ENV} must not contain credentials in the URL.`;
+  }
+  if (url.search || url.hash) {
+    return `${UPSTREAM_BASE_ENV} must be a base URL without a query string or fragment.`;
+  }
   return null;
 }
 
@@ -114,7 +120,7 @@ export function upstreamBaseUrl(): string {
  * URLs have to go through the relay too; leaving one on Torob's own host would
  * hand the challenge back to the single call the relay was configured for.
  */
-function upstreamUrlFor(path: string): string {
+export function upstreamUrlFor(path: string): string {
   if (!path.startsWith("http")) return `${upstreamBaseUrl()}${path}`;
   if (upstreamBase && /^https?:\/\/api\.torob\.com(\/|$)/.test(path)) {
     return path.replace(/^https?:\/\/api\.torob\.com/, upstreamBase);
@@ -184,14 +190,19 @@ async function acquireSlot(): Promise<() => void> {
   tail = new Promise<void>((resolve) => (release = resolve));
   try {
     await previous;
+    // Checked before waiting and again after the wait, while still holding the
+    // slot: the call ahead may have been challenged, or another isolate may
+    // have opened the shared wall during the pacing gap. The pacing floor is
+    // advanced only once the fetch is really about to start, so a refused
+    // caller does not push it forward for everyone behind it.
+    const beforeWait = await wallRemainingMs();
+    if (beforeWait > 0) throw wallClosed(beforeWait);
     const now = Date.now();
     const wait = Math.max(0, nextSlot - now);
-    nextSlot = Math.max(now, nextSlot) + (testGapMs ?? MIN_GAP_MS);
     if (wait > 0) await sleep(wait);
-    // Checked here rather than only before the queue: by the time this caller
-    // holds the slot, the call ahead of it may already have been challenged.
-    const waiting = await wallRemainingMs();
-    if (waiting > 0) throw wallClosed(waiting);
+    const afterWait = await wallRemainingMs();
+    if (afterWait > 0) throw wallClosed(afterWait);
+    nextSlot = Date.now() + (testGapMs ?? MIN_GAP_MS);
     return release;
   } catch (err) {
     // The tail was advanced above, so it has to be resolved here or every
@@ -469,7 +480,8 @@ export async function torobGet<T = unknown>(path: string, opts?: { retries?: num
   }
 
   if (lastError instanceof UpstreamError) throw lastError;
-  const aborted = errText(lastError).includes("abort");
+  const aborted =
+    lastError instanceof Error && (lastError.name === "AbortError" || /abort/i.test(lastError.message));
   throw new UpstreamError(
     aborted
       ? `Torob did not answer within ${FETCH_TIMEOUT_MS / 1000}s. Retry shortly.`

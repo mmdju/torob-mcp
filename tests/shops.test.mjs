@@ -125,7 +125,15 @@ test("find_shops lists shops with the id shop_profile needs", async () => {
   stub(() => ({
     count: 11124,
     results: [
-      { id: 494303, name: "موبایل رضا موبایلچی", shop_type: "offline", city: "تبریز", shop_logo: "https://image.torob.com/a.jpg" },
+      {
+        id: 494303,
+        name: "موبایل رضا موبایلچی",
+        shop_type: "offline",
+        city: "تبریز",
+        shop_logo: "https://image.torob.com/a.jpg",
+        guarantee_info: { status: "enabled" },
+        has_active_torobpay: true,
+      },
       { id: 417194, name: "ایت پی سی استور", shop_type: "online", city: "تهران" },
     ],
     next: "https://api.torob.com/v4/internet-shop/list/?page=1",
@@ -135,6 +143,10 @@ test("find_shops lists shops with the id shop_profile needs", async () => {
   assert.equal(out.has_next_page, true);
   assert.equal(out.shops[0].id, "494303");
   assert.equal(out.shops[0].url, "https://torob.com/shop/494303/");
+  assert.equal(out.shops[0].guarantee, "enabled");
+  assert.equal(out.shops[0].accepts_torobpay, true);
+  assert.equal(out.shops[1].guarantee, null);
+  assert.equal(out.shops[1].accepts_torobpay, null);
   assert.match(out.note, /shop_profile/);
 });
 

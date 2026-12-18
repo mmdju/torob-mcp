@@ -245,7 +245,9 @@ try {
     "node_modules/@modelcontextprotocol/sdk/package.json",
     "node_modules/fa-text-utils/package.json",
   ];
-  for (const file of expected) {
+  // Every module the import walk staged (including dist/core/*) has to be in
+  // the unpacked archive, not just the fixed entry points listed above.
+  for (const file of [...new Set([...expected, ...staged])]) {
     if (!existsSync(join(unpacked, file))) fail("bundle contents", `missing ${file}`);
   }
 
